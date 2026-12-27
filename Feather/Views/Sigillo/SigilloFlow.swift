@@ -45,6 +45,8 @@ final class SigilloFlow: ObservableObject {
 	private var _jobs: [Job] = []
 	private var _customizeStarted = Date.distantFuture
 	private var _customized: AppInfoPresentable?
+	/// file già presi in carico, per non importarli due volte
+	private var _handled: [String: Date] = [:]
 	
 	private init() {}
 	
@@ -180,26 +182,49 @@ final class SigilloFlow: ObservableObject {
 	
 	/// riceve un IPA condiviso da un'altra app
 	func receive(_ url: URL) {
+		let path = url.resolvingSymlinksInPath().path
+		if let date = _handled[path], Date().timeIntervalSince(date) < 10 { return }
+		_handled[path] = Date()
+		
+		guard url.isFileURL else {
+			_alert("Contenuto non riconosciuto", "Sigillo ha ricevuto un collegamento, non un file:\n\(url.absoluteString)")
+			return
+		}
+		
 		let scoped = url.startAccessingSecurityScopedResource()
 		defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 		
 		let fileManager = FileManager.default
 		let folder = fileManager.temporaryDirectory
 			.appendingPathComponent("SigilloShared_\(UUID().uuidString)", isDirectory: true)
+		let type = url.pathExtension.lowercased()
 		let file = folder.appendingPathComponent(
-			url.deletingPathExtension().lastPathComponent + "." + url.pathExtension.lowercased()
+			type == "ipa" || type == "tipa"
+			? url.deletingPathExtension().lastPathComponent + "." + type
+			: url.lastPathComponent + ".ipa"
 		)
 		
 		do {
 			try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
 			try fileManager.copyItem(at: url, to: file)
+			// senza estensione .ipa si accetta solo un archivio zip
+			if type != "ipa", type != "tipa" {
+				let handle = try FileHandle(forReadingFrom: file)
+				let start = try handle.read(upToCount: 2)
+				try handle.close()
+				if start != Data("PK".utf8) {
+					try? fileManager.removeItem(at: folder)
+					_alert("File non riconosciuto", "\(url.lastPathComponent) non è un'IPA.")
+					return
+				}
+			}
 		} catch {
-			_alert("Importazione non riuscita", error.localizedDescription)
+			_alert("Importazione non riuscita", "\(url.lastPathComponent)\n\(error.localizedDescription)")
 			return
 		}
 		
 		// la copia che iOS lascia in Inbox non serve più
-		if url.deletingLastPathComponent().lastPathComponent == "Inbox" {
+		if url.deletingLastPathComponent().lastPathComponent.hasSuffix("Inbox") {
 			try? fileManager.removeItem(at: url)
 		}
 		
@@ -214,6 +239,21 @@ final class SigilloFlow: ObservableObject {
 					return
 				}
 				self.received = AnyApp(base: app)
+			}
+		}
+	}
+	
+	/// recupera le IPA lasciate da iOS nelle cartelle di arrivo
+	func scanInbox() {
+		let fileManager = FileManager.default
+		var folders = [URL.documentsDirectory.appendingPathComponent("Inbox", isDirectory: true)]
+		let temporary = (try? fileManager.contentsOfDirectory(at: fileManager.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+		folders += temporary.filter { $0.lastPathComponent.hasSuffix("-Inbox") }
+		
+		for folder in folders {
+			let files = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+			for file in files where ["ipa", "tipa"].contains(file.pathExtension.lowercased()) {
+				receive(file)
 			}
 		}
 	}
@@ -239,6 +279,13 @@ final class SigilloFlow: ObservableObject {
 	}
 	
 	private func _alert(_ title: String, _ message: String) {
+		// all'avvio la finestra può non essere ancora pronta
+		guard UIApplication.topViewController() != nil else {
+			DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+				self._alert(title, message)
+			}
+			return
+		}
 		UIAlertController.showAlertWithOk(title: title, message: message)
 	}
 	

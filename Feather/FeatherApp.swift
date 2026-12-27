@@ -43,6 +43,7 @@ struct FeatherApp: App {
 			}
 			.onChange(of: scenePhase) { phase in
 				if phase == .active {
+					_scanInbox()
 					Task {
 						await SigilloNotifications.checkUpdates()
 						await SigilloNotifications.scheduleExpiry()
@@ -53,6 +54,8 @@ struct FeatherApp: App {
 			}
 			// dear god help me
 			.onAppear {
+				_scanInbox()
+				
 				if let style = UIUserInterfaceStyle(rawValue: UserDefaults.standard.integer(forKey: "Feather.userInterfaceStyle")) {
 					UIApplication.topViewController()?.view.window?.overrideUserInterfaceStyle = style
 				}
@@ -63,6 +66,13 @@ struct FeatherApp: App {
 		.backgroundTask(.appRefresh(SigilloNotifications.refreshIdentifier)) {
 			await SigilloNotifications.scheduleBackgroundCheck()
 			await SigilloNotifications.checkUpdates()
+		}
+	}
+	
+	/// dopo un attimo, così un file aperto direttamente ha la precedenza
+	private func _scanInbox() {
+		DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+			SigilloFlow.shared.scanInbox()
 		}
 	}
 	
@@ -154,12 +164,8 @@ struct FeatherApp: App {
 				)
 			}
 		} else {
-			let type = url.pathExtension.lowercased()
-			if type == "ipa" || type == "tipa" {
-				Task { @MainActor in
-					SigilloFlow.shared.receive(url)
-				}
-				return
+			Task { @MainActor in
+				SigilloFlow.shared.receive(url)
 			}
 		}
 	}

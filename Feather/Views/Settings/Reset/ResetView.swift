@@ -148,7 +148,7 @@ extension ResetView {
 		let tmpDirectory = fileManager.temporaryDirectory
 		
 		if let files = try? fileManager.contentsOfDirectory(atPath: tmpDirectory.path()) {
-			for file in files {
+			for file in files where !file.hasSuffix("-Inbox") {
 				try? fileManager.removeItem(atPath: tmpDirectory.appendingPathComponent(file).path())
 			}
 		}
