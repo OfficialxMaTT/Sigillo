@@ -190,16 +190,35 @@ extension ASRepository {
 			public var iPad: [URL]?
 
 			public init(from decoder: any Decoder) throws {
-				// theres a bunch of ways this shit can be formatted
-				// 1. an array of urls (strings)
-				// 2. an array of dictionaries that contain url, width, height.
-				// 3. a mix of 1 and 2, having urls or dictionaries
-				// 4. a dictionary with properties for iphone and ipad, which are arrays of above types
+				// formati: elenco di indirizzi, elenco di oggetti, oppure { iphone: [...], ipad: [...] }
+				if let list = try? decoder.singleValueContainer().decode([Item].self) {
+					self.iPhone = list.compactMap(\.url)
+					self.iPad = []
+					return
+				}
+				
+				let container = try? decoder.container(keyedBy: CodingKeys.self)
+				self.iPhone = (try? container?.decodeIfPresent([Item].self, forKey: .iPhone))?.compactMap(\.url) ?? []
+				self.iPad = (try? container?.decodeIfPresent([Item].self, forKey: .iPad))?.compactMap(\.url) ?? []
+			}
 
-				#warning("implement screenshots decoding")
+			private struct Item: Decodable {
+				let url: URL?
 
-				self.iPad = []
-				self.iPhone = []
+				init(from decoder: any Decoder) throws {
+					if let string = try? decoder.singleValueContainer().decode(String.self) {
+						self.url = URL(string: string)
+						return
+					}
+					let container = try? decoder.container(keyedBy: ItemKeys.self)
+					let string = (try? container?.decodeIfPresent(String.self, forKey: .imageURL))
+						?? (try? container?.decodeIfPresent(String.self, forKey: .url))
+					self.url = string.flatMap { URL(string: $0) }
+				}
+
+				enum ItemKeys: String, CodingKey {
+					case imageURL, url
+				}
 			}
 
 			public enum CodingKeys: String, CodingKey {

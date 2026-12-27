@@ -9,11 +9,13 @@ import SwiftUI
 import Nuke
 import IDeviceSwift
 import OSLog
+import UserNotifications
 
 @main
 struct FeatherApp: App {
 	@UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 	
+	@Environment(\.scenePhase) private var scenePhase
 	let heartbeat = HeartbeatManager.shared
 	
 	@StateObject var downloadManager = DownloadManager.shared
@@ -27,6 +29,7 @@ struct FeatherApp: App {
 				VariedTabbarView()
 					.environment(\.managedObjectContext, storage.context)
 					.onOpenURL(perform: _handleURL)
+					.modifier(SigilloFlowPresenter())
 					.transition(.move(edge: .top).combined(with: .opacity))
 			}
 			.animation(.smooth, value: downloadManager.manualDownloads.description)
@@ -38,6 +41,16 @@ struct FeatherApp: App {
 					)
 				}
 			}
+			.onChange(of: scenePhase) { phase in
+				if phase == .active {
+					Task {
+						await SigilloNotifications.checkUpdates()
+						await SigilloNotifications.scheduleExpiry()
+					}
+				} else if phase == .background {
+					SigilloNotifications.scheduleBackgroundCheck()
+				}
+			}
 			// dear god help me
 			.onAppear {
 				if let style = UIUserInterfaceStyle(rawValue: UserDefaults.standard.integer(forKey: "Feather.userInterfaceStyle")) {
@@ -46,6 +59,10 @@ struct FeatherApp: App {
 				
 				UIApplication.topViewController()?.view.window?.tintColor = UIColor(Color(hex: UserDefaults.standard.string(forKey: "Feather.userTintColor") ?? "#0066d6"))
 			}
+		}
+		.backgroundTask(.appRefresh(SigilloNotifications.refreshIdentifier)) {
+			await SigilloNotifications.scheduleBackgroundCheck()
+			await SigilloNotifications.checkUpdates()
 		}
 	}
 	
@@ -151,16 +168,25 @@ struct FeatherApp: App {
 	}
 }
 
-class AppDelegate: NSObject, UIApplicationDelegate {
+class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 	func application(
 		_ application: UIApplication,
 		didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
 	) -> Bool {
+		UNUserNotificationCenter.current().delegate = self
 		_createPipeline()
 		_createDocumentsDirectories()
 		ResetView.clearWorkCache()
 		_addDefaultCertificates()
 		return true
+	}
+	
+	func userNotificationCenter(
+		_ center: UNUserNotificationCenter,
+		willPresent notification: UNNotification,
+		withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+	) {
+		completionHandler([.banner, .sound])
 	}
 	
 	private func _createPipeline() {

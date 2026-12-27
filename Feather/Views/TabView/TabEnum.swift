@@ -39,10 +39,10 @@ enum TabEnum: String, CaseIterable, Hashable {
 	static func view(for tab: TabEnum) -> some View {
 		switch tab {
 		case .home: HomeView()
-		case .sources: SourcesView()
-		case .library: LibraryView()
-		case .settings: SettingsView()
-		case .certificates: NBNavigationView(.localized("Certificates")) { CertificatesView() }
+		case .sources: SigilloRepoView()
+		case .library: SigilloLibraryView()
+		case .settings: SigilloSettingsView()
+		case .certificates: SigilloCertificatesView()
 		}
 	}
 	

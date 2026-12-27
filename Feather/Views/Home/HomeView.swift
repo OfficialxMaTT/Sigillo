@@ -6,6 +6,7 @@
 import CoreData
 import AltSourceKit
 import SwiftUI
+import NimbleExtensions
 import NimbleViews
 
 // MARK: - View
@@ -32,22 +33,17 @@ struct HomeView: View {
 	// MARK: Body
 	var body: some View {
 		NBNavigationView("Home") {
-			ScrollView {
-				LazyVStack(alignment: .leading, spacing: 16) {
-					if _sources.isEmpty {
-						_empty()
-					} else if _query.isEmpty {
-						_chips()
-						_browse()
-					} else {
-						_results()
-					}
+			SigilloScreen(title: "Home") {
+				if _sources.isEmpty {
+					_empty()
+				} else if _query.isEmpty {
+					_chips()
+					_browse()
+				} else {
+					_results()
 				}
-				.padding(.horizontal)
-				.padding(.bottom, 24)
 			}
-			.background(Color(uiColor: .systemGroupedBackground))
-			.searchable(text: $_searchText, prompt: "Cerca in tutte le repo")
+			.searchable(text: $_searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Cerca in tutte le repo")
 			.refreshable {
 				await viewModel.fetchSources(_sources, refresh: true)
 			}
@@ -118,7 +114,7 @@ struct HomeView: View {
 			}
 			.foregroundStyle(.white)
 			.padding(18)
-			.frame(maxWidth: .infinity, minHeight: 140, alignment: .leading)
+			.frame(maxWidth: .infinity, minHeight: 132, alignment: .leading)
 			.background(
 				LinearGradient(colors: [Color.accentColor, Color.indigo], startPoint: .topLeading, endPoint: .bottomTrailing),
 				in: RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -128,30 +124,7 @@ struct HomeView: View {
 	}
 	
 	private func _card(title: String, apps: [ASRepository.App], source: AltSource, repository: ASRepository) -> some View {
-		LazyVStack(alignment: .leading, spacing: 10) {
-			Text(title)
-				.font(.title3.bold())
-			ForEach(apps, id: \.uuid) { app in
-				HStack(spacing: 2) {
-					NavigationLink {
-						SourceAppsDetailView(sourceURL: source.sourceURL, source: repository, app: app)
-					} label: {
-						FRIconCellView(
-							title: app.currentName,
-							subtitle: SourceAppsCellView.appDescription(app: app),
-							iconUrl: app.iconURL
-						)
-					}
-					.buttonStyle(.plain)
-					DownloadButtonView(sourceURL: source.sourceURL, source: repository, app: app)
-				}
-			}
-		}
-		.padding(16)
-		.background(
-			Color(uiColor: .secondarySystemGroupedBackground),
-			in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-		)
+		SigilloAppList(title: title, apps: apps, sourceURL: source.sourceURL, repository: repository)
 	}
 	
 	// MARK: Search, grouped by repository

@@ -13,186 +13,77 @@ import NukeUI
 
 // MARK: - SourceAppsDetailView
 struct SourceAppsDetailView: View {
-	@ObservedObject var downloadManager = DownloadManager.shared
-	@State private var _downloadProgress: Double = 0
-	@State var cancellable: AnyCancellable? // Combine
+	@AppStorage("feather.selectedCert") private var _storedSelectedCert: Int = 0
 	@State private var _isScreenshotPreviewPresented: Bool = false
 	@State private var _selectedScreenshotIndex: Int = 0
+	@State private var _keepExtensions = true
+	@State private var _customize = false
+	@State private var _separateCopy = false
+	@State private var _certificate: Int?
 	
-	var currentDownload: Download? {
-		downloadManager.getDownload(by: app.currentUniqueId)
-	}
+	@FetchRequest(
+		entity: CertificatePair.entity(),
+		sortDescriptors: [NSSortDescriptor(keyPath: \CertificatePair.date, ascending: false)]
+	) private var _certificates: FetchedResults<CertificatePair>
 	
 	let sourceURL: URL?
 	let source: ASRepository
 	let app: ASRepository.App
 	
+	private var _choices: SigilloSignChoices {
+		SigilloSignChoices(
+			certificateIndex: _certificate ?? _storedSelectedCert,
+			keepExtensions: _keepExtensions,
+			separateCopy: _separateCopy,
+			customize: _customize
+		)
+	}
+	
+	private var _screenshotList: [URL] {
+		if let urls = app.screenshotURLs, !urls.isEmpty { return urls }
+		return app.screenshots?.iPhone ?? []
+	}
+	
 	var body: some View {
 		ScrollView {
-			if #available(iOS 18, *) {
-				_header().flexibleHeaderContent()
-			}
-			
-			VStack(alignment: .leading, spacing: 10) {
-				HStack(spacing: 10) {
-					if let iconURL = app.iconURL {
-						LazyImage(url: iconURL) { state in
-							if let image = state.image {
-								image.appIconStyle(size: 111, isCircle: false)
-							} else {
-								standardIcon
-							}
-						}
-					} else {
-						standardIcon
+			VStack(alignment: .leading, spacing: 20) {
+				_top()
+				_stats()
+				
+				if !_screenshotList.isEmpty {
+					_screenshots(screenshotURLs: _screenshotList)
+				}
+				
+				if let text = app.localizedDescription ?? app.subtitle {
+					VStack(alignment: .leading, spacing: 6) {
+						Text("Descrizione").font(.title3.bold())
+						ExpandableText(text: text, lineLimit: 4)
 					}
-
-					VStack(alignment: .leading, spacing: 2) {
-						Text(app.currentName)
-							.font(.title2)
-							.fontWeight(.semibold)
-							.foregroundColor(.primary)
-						Text(app.currentDescription ?? .localized("An awesome application"))
+				}
+				
+				if let notes = app.currentAppVersion?.localizedDescription ?? app.versionDescription {
+					VStack(alignment: .leading, spacing: 6) {
+						Text("Novità").font(.title3.bold())
+						Text(notes)
 							.font(.subheadline)
-							.foregroundColor(.secondary)
-						
-						Spacer()
-						
-						DownloadButtonView(sourceURL: sourceURL, source: source, app: app)
-					}
-					.lineLimit(2)
-					.frame(maxWidth: .infinity, alignment: .leading)
-				}
-				
-				Divider()
-				_infoPills(app: app)
-				Divider()
-                
-				if let screenshotURLs = app.screenshotURLs {
-					NBSection(.localized("Screenshots")) {
-						_screenshots(screenshotURLs: screenshotURLs)
-					}
-                    
-					Divider()
-				}
-				
-				if
-					let currentVer = app.currentVersion,
-					let whatsNewDesc = app.currentAppVersion?.localizedDescription
-				{
-					NBSection(.localized("What's New")) {
-						AppVersionInfo(
-							version: currentVer,
-							date: app.currentDate?.date,
-							description: whatsNewDesc
-						)
-						if let versions = app.versions {
-							NavigationLink(
-								destination: VersionHistoryView(
-									sourceURL: sourceURL,
-									source: source,
-									app: app,
-									versions: versions
-								)
-									.navigationTitle(.localized("Version History"))
-									.navigationBarTitleDisplayMode(.large)
-							) {
-								Text(.localized("Version History"))
+							.foregroundStyle(.secondary)
+						if let versions = app.versions, versions.count > 1 {
+							NavigationLink("Versioni precedenti") {
+								VersionHistoryView(sourceURL: sourceURL, source: source, app: app, versions: versions)
+									.navigationTitle("Versioni")
 							}
-						}
-					}
-					
-					Divider()
-				}
-				
-				if let appDesc = app.localizedDescription {
-					NBSection(.localized("Description")) {
-						VStack(alignment: .leading, spacing: 2) {
-							ExpandableText(text: appDesc, lineLimit: 3)
-						}
-						.frame(maxWidth: .infinity, alignment: .leading)
-					}
-					
-					Divider()
-				}
-                
-				NBSection(.localized("Information")) {
-					VStack(spacing: 12) {
-						if let sourceName = source.name {
-							_infoRow(title: .localized("Source"), value: sourceName)
-						}
-                        
-						if let developer = app.developer {
-							_infoRow(title: .localized("Developer"), value: developer)
-						}
-						
-						if let size = app.size {
-							_infoRow(title: .localized("Size"), value: size.formattedByteCount)
-						}
-						
-						if let category = app.category {
-							_infoRow(title: .localized("Category"), value: category.capitalized)
-						}
-						
-						if let version = app.currentVersion {
-							_infoRow(title: .localized("Version"), value: version)
-						}
-						
-						if let date = app.currentDate?.date {
-							_infoRow(title: .localized("Updated"), value: DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none))
-						}
-						
-						if let bundleId = app.id {
-							_infoRow(title: .localized("Identifier"), value: bundleId)
+							.font(.subheadline)
 						}
 					}
 				}
 				
-				if let appPermissions = app.appPermissions {
-					NBSection(.localized("Permissions")) {
-						Group {
-							if let entitlements = appPermissions.entitlements {
-								NBTitleWithSubtitleView(
-									title: .localized("Entitlements"),
-									subtitle: entitlements.map(\.name).joined(separator: "\n")
-								)
-							} else {
-								Text(.localized("No Entitlements listed."))
-									.font(.subheadline)
-									.foregroundStyle(.secondary)
-							}
-							if let privacyItems = appPermissions.privacy {
-								ForEach(privacyItems, id: \.self) { item in
-									NBTitleWithSubtitleView(
-										title: item.name,
-										subtitle: item.usageDescription
-									)
-								}
-							} else {
-								Text(.localized("No Privacy Permissions listed."))
-									.font(.subheadline)
-									.foregroundStyle(.secondary)
-							}
-						}
-						.padding()
-						.background(
-							RoundedRectangle(cornerRadius: 18, style: .continuous)
-								.fill(Color(.quaternarySystemFill))
-						)
-					}
-				}
+				_information()
+				_signingOptions()
 			}
-			.padding([.horizontal, .bottom])
-			.padding(.top, {
-				if #available(iOS 18, *) {
-					8
-				} else {
-					0
-				}
-			}())
+			.padding(20)
 		}
-		.flexibleHeaderScrollView()
-		.shouldSetInset()
+		.background(Color(uiColor: .systemBackground))
+		.navigationBarTitleDisplayMode(.inline)
 		.toolbar {
 			NBToolbarButton(
 				systemImage: "square.and.arrow.up",
@@ -200,7 +91,6 @@ struct SourceAppsDetailView: View {
 			) {
 				let sharedString = """
 				\(app.currentName) - \(app.currentVersion ?? "0")
-				\(app.currentDescription ?? .localized("An awesome application"))
 				---
 				\(source.website?.absoluteString ?? source.name ?? "")
 				"""
@@ -208,99 +98,159 @@ struct SourceAppsDetailView: View {
 			}
 		}
 		.fullScreenCover(isPresented: $_isScreenshotPreviewPresented) {
-			if let screenshotURLs = app.screenshotURLs {
-				ScreenshotPreviewView(
-					screenshotURLs: screenshotURLs,
-					initialIndex: _selectedScreenshotIndex
-				)
-			}
+			ScreenshotPreviewView(
+				screenshotURLs: _screenshotList,
+				initialIndex: _selectedScreenshotIndex
+			)
 		}
 	}
 	
 	var standardIcon: some View {
 		Image("App_Unknown").appIconStyle(size: 111, isCircle: false)
 	}
-	
-	var standardHeader: some View {
-		Image("App_Unknown")
-			.resizable()
-			.aspectRatio(contentMode: .fill)
-			.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-			.clipped()
-	}
 }
 
 // MARK: - SourceAppsDetailView (Extension): Builders
 extension SourceAppsDetailView {
-	@available(iOS 18.0, *)
-	@ViewBuilder
-	private func _header() -> some View {
-		ZStack {
-			if let iconURL = source.currentIconURL {
+	private func _top() -> some View {
+		HStack(alignment: .top, spacing: 16) {
+			if let iconURL = app.iconURL {
 				LazyImage(url: iconURL) { state in
 					if let image = state.image {
-						image.resizable()
-							.aspectRatio(contentMode: .fill)
-							.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-							.clipped()
+						image.appIconStyle(size: 111, isCircle: false)
 					} else {
-						standardHeader
+						standardIcon
 					}
 				}
+				.frame(width: 111, height: 111)
 			} else {
-				standardHeader
+				standardIcon
 			}
 			
-			NBVariableBlurView()
-				.rotationEffect(.degrees(-180))
-				.overlay(
-					LinearGradient(
-						gradient: Gradient(colors: [
-							Color.black.opacity(0.8),
-							Color.black.opacity(0)
-						]),
-						startPoint: .top,
-						endPoint: .bottom
-					)
+			VStack(alignment: .leading, spacing: 3) {
+				Text(app.currentName)
+					.font(.title2.bold())
+					.lineLimit(2)
+				if let id = app.id {
+					Text(id)
+						.font(.subheadline)
+						.foregroundStyle(.secondary)
+						.lineLimit(1)
+				}
+				if let name = source.name {
+					Text("Dalla repo: \(name)")
+						.font(.footnote.weight(.semibold))
+						.foregroundStyle(Color.accentColor)
+				}
+				SigilloGetButton(
+					app: app,
+					repository: source,
+					sourceURL: sourceURL,
+					title: "FIRMA E INSTALLA",
+					prominent: true,
+					choices: _choices
 				)
+				.padding(.top, 6)
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
 		}
 	}
 	
-	@ViewBuilder
-	private func _infoPills(app: ASRepository.App) -> some View {
-		let pillItems = _buildPills(from: app)
-		HStack(spacing: 6) {
-			ForEach(pillItems.indices, id: \.hashValue) { index in
-				let pill = pillItems[index]
-				NBPillView(
-					title: pill.title,
-					icon: pill.icon,
-					color: pill.color,
-					index: index,
-					count: pillItems.count
+	private func _stats() -> some View {
+		let size: Int64? = app.size ?? app.currentAppVersion?.size.map { Int64($0) }
+		let minOS = app.currentAppVersion?.minOSVersion?.description
+		return VStack(spacing: 12) {
+			Divider()
+			HStack {
+				_stat("VERSIONE", app.currentVersion ?? "–")
+				Divider()
+				_stat("PESO", size?.formattedByteCount ?? "–")
+				Divider()
+				_stat("IOS MINIMO", minOS ?? "–")
+			}
+			.frame(height: 46)
+			Divider()
+		}
+	}
+	
+	private func _stat(_ title: String, _ value: String) -> some View {
+		VStack(spacing: 4) {
+			Text(title)
+				.font(.caption2.weight(.semibold))
+				.foregroundStyle(.secondary)
+			Text(value)
+				.font(.title3.bold())
+				.lineLimit(1)
+				.minimumScaleFactor(0.6)
+		}
+		.frame(maxWidth: .infinity)
+	}
+	
+	private func _information() -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			Text("Informazioni").font(.title3.bold())
+			if let developer = app.developer {
+				SigilloInfoLine(title: "Sviluppatore", value: developer)
+			}
+			if let category = app.category {
+				SigilloInfoLine(title: "Categoria", value: category.capitalized)
+			}
+			if let name = source.name {
+				SigilloInfoLine(title: "Repository", value: name)
+			}
+			if let date = app.currentDate?.date {
+				SigilloInfoLine(
+					title: "Aggiornata il",
+					value: DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
 				)
+			}
+			if let permissions = app.appPermissions?.privacy, !permissions.isEmpty {
+				SigilloInfoLine(title: "Permessi richiesti", value: permissions.map(\.name).joined(separator: ", "))
 			}
 		}
 	}
 	
-	private func _buildPills(from app: ASRepository.App) -> [NBPillItem] {
-		var pills: [NBPillItem] = []
-		
-		if let version = app.currentVersion {
-			pills.append(NBPillItem(title: version, icon: "tag", color: Color.accentColor))
+	private func _signingOptions() -> some View {
+		VStack(alignment: .leading, spacing: 10) {
+			Text("Opzioni di firma").font(.title3.bold())
+			VStack(spacing: 0) {
+				HStack {
+					Text("Certificato")
+					Spacer()
+					if _certificates.isEmpty {
+						Text("Nessuno").foregroundStyle(.secondary)
+					} else {
+						Picker("Certificato", selection: Binding(
+							get: { _certificate ?? _storedSelectedCert },
+							set: { _certificate = $0 }
+						)) {
+							ForEach(Array(_certificates.enumerated()), id: \.offset) { index, cert in
+								Text(cert.nickname ?? Storage.shared.getProvisionFileDecoded(for: cert)?.Name ?? "Certificato \(index + 1)")
+									.tag(index)
+							}
+						}
+						.labelsHidden()
+					}
+				}
+				.frame(minHeight: 50)
+				Divider()
+				Toggle("Mantieni Dynamic Island", isOn: $_keepExtensions)
+					.frame(minHeight: 50)
+				Divider()
+				Toggle("Cambia nome o icona", isOn: $_customize)
+					.frame(minHeight: 50)
+				Divider()
+				Toggle("Installa come copia separata", isOn: $_separateCopy)
+					.frame(minHeight: 50)
+			}
+			.tint(.green)
+			.font(.subheadline)
+			.padding(.horizontal, 16)
+			.background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+			Text("Dynamic Island: se la spegni, l'app viene installata senza le sue estensioni (widget e attività in tempo reale).")
+				.font(.footnote)
+				.foregroundStyle(.secondary)
 		}
-		
-		if let size = app.size {
-			pills.append(NBPillItem(title: size.formattedByteCount, icon: "archivebox", color: .secondary))
-		}
-		
-		return pills
-	}
-	
-	@ViewBuilder
-	private func _infoRow(title: String, value: String) -> some View {
-		LabeledContent(title, value: value)
-		Divider()
 	}
 	
 	@ViewBuilder

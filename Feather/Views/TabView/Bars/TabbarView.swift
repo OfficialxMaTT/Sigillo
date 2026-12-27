@@ -9,6 +9,7 @@ import SwiftUI
 
 struct TabbarView: View {
 	@State private var selectedTab: TabEnum = .home
+	@ObservedObject private var badge = SigilloBadge.shared
 
 	var body: some View {
 		TabView(selection: $selectedTab) {
@@ -17,6 +18,7 @@ struct TabbarView: View {
 					.tabItem {
 						Label(tab.title, systemImage: tab.icon)
 					}
+					.badge(tab == .library ? badge.count : 0)
 					.tag(tab)
 			}
 		}

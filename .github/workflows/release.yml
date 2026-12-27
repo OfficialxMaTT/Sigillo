@@ -34,5 +34,5 @@ jobs:
           VERSION=$(sed -n 's/^FEATHER_PROJECT_VERSION=//p' Feather.xcconfig)
           TAG="v$VERSION"
           cp packages/Feather.ipa "Sigillo-$TAG.ipa"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Sigillo $TAG" --notes "Prima versione di Sigillo, basata su Feather (GPL-3.0)." --target "$GITHUB_SHA"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Sigillo $TAG" --notes "Sigillo, basata su Feather (GPL-3.0)." --target "$GITHUB_SHA"
           gh release upload "$TAG" "Sigillo-$TAG.ipa" --clobber
