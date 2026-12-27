@@ -254,9 +254,11 @@ struct SigilloLibraryView: View {
 				if let id = app.identifier {
 					Button("Apri", systemImage: "app.badge.checkmark") { UIApplication.openApp(with: id) }
 				}
+				if !Storage.shared.isStripped(app) {
 				Button("Installa", systemImage: "square.and.arrow.down") { _install = AnyApp(base: app) }
 				Button("Firma con opzioni", systemImage: "signature") { _signing = AnyApp(base: app) }
 				Button("Esporta IPA", systemImage: "square.and.arrow.up") { _install = AnyApp(base: app, archive: true) }
+				}
 			}
 			Button("Informazioni", systemImage: "info.circle") { _info = AnyApp(base: app) }
 			Button("Elimina", systemImage: "trash", role: .destructive) {

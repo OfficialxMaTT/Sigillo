@@ -11,6 +11,7 @@ import CoreData
 import Combine
 
 enum SigilloSettingsKey {
+	static let deleteAfterInstall = "Sigillo.deleteAfterInstall"
 	static let notifyUpdates = "Sigillo.notifyUpdates"
 	static let notifyExpiry = "Sigillo.notifyExpiry"
 	static let notified = "Sigillo.notifiedUpdates"

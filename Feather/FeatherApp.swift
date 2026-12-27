@@ -154,14 +154,11 @@ struct FeatherApp: App {
 				)
 			}
 		} else {
-			if url.pathExtension == "ipa" || url.pathExtension == "tipa" {
-				if FileManager.default.isFileFromFileProvider(at: url) {
-					guard url.startAccessingSecurityScopedResource() else { return }
-					FR.handlePackageFile(url) { _ in }
-				} else {
-					FR.handlePackageFile(url) { _ in }
+			let type = url.pathExtension.lowercased()
+			if type == "ipa" || type == "tipa" {
+				Task { @MainActor in
+					SigilloFlow.shared.receive(url)
 				}
-				
 				return
 			}
 		}

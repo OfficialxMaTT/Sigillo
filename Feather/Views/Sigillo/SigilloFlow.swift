@@ -28,8 +28,7 @@ final class SigilloFlow: ObservableObject {
 	
 	private struct Job {
 		let key: String
-		let url: URL
-		let started: Date
+		let download: Download
 		let choices: SigilloSignChoices
 		/// app firmata che verrà sostituita (aggiornamento)
 		let replacing: Signed?
@@ -39,19 +38,18 @@ final class SigilloFlow: ObservableObject {
 	@Published private(set) var signing: Set<String> = []
 	@Published var installing: AnyApp?
 	@Published var customizing: AnyApp?
+	/// file ricevuto da un'altra app (es. Telegram)
+	@Published var importing = false
+	@Published var received: AnyApp?
 	
 	private var _jobs: [Job] = []
 	private var _customizeStarted = Date.distantFuture
-	private var _observer: AnyCancellable?
+	private var _customized: AppInfoPresentable?
 	
-	private init() {
-		_observer = DownloadManager.shared.$downloads
-			.receive(on: DispatchQueue.main)
-			.sink { [weak self] _ in
-				Task { @MainActor in
-					self?._downloadsChanged()
-				}
-			}
+	private init() {}
+	
+	var isSigningShared: Bool {
+		signing.contains { $0.hasPrefix("shared_") }
 	}
 	
 	// MARK: Entry points
@@ -89,6 +87,35 @@ final class SigilloFlow: ObservableObject {
 	/// Firma di nuovo un'app già firmata e la reinstalla
 	func renew(_ app: Signed) {
 		guard _hasCertificate(.init()) else { return }
+		// i file sono stati eliminati: li riscarica dalla repo
+		if Storage.shared.isStripped(app) {
+			guard
+				let data = Storage.shared.sourceMetadata(for: app),
+				let repositoryURL = data.sourceRepositoryURL,
+				let identifier = data.sourceAppIdentifier,
+				let url = data.sourceAppDownloadURL
+			else {
+				_alert("File non più presenti", "Scarica o condividi di nuovo l'IPA, poi firmala e installala.")
+				return
+			}
+			_download(
+				url: url,
+				key: app.uuid ?? "",
+				provenance: SourceAppProvenance(
+					sourceRepositoryURL: repositoryURL,
+					sourceRepositoryIdentifier: data.sourceRepositoryIdentifier,
+					sourceRepositoryName: data.sourceRepositoryName,
+					sourceAppIdentifier: identifier,
+					sourceAppName: data.sourceAppName,
+					sourceAppVersion: data.sourceAppVersion,
+					sourceAppVersionDate: data.sourceAppVersionDate,
+					sourceAppDownloadURL: url
+				),
+				choices: .init(),
+				replacing: app
+			)
+			return
+		}
 		_sign(app, key: app.uuid ?? "", choices: .init(), replacing: app)
 	}
 	
@@ -101,18 +128,119 @@ final class SigilloFlow: ObservableObject {
 		let request: NSFetchRequest<Signed> = Signed.fetchRequest()
 		request.sortDescriptors = [NSSortDescriptor(keyPath: \Signed.date, ascending: false)]
 		let started = _customizeStarted
+		let source = _customized
 		_customizeStarted = .distantFuture
+		_customized = nil
 		guard
-			!OptionsManager.shared.options.post_installAppAfterSigned,
 			let new = (try? Storage.shared.context.fetch(request))?.first,
 			(new.date ?? .distantPast) >= started
 		else { return }
+		if _deleteAfterInstall, let source, !OptionsManager.shared.options.post_deleteAppAfterSigned {
+			Storage.shared.deleteApp(for: source)
+		}
+		guard !OptionsManager.shared.options.post_installAppAfterSigned else { return }
 		DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
 			self.installing = AnyApp(base: new)
 		}
 	}
 	
+	// MARK: Downloads
+	
+	/// chiamata quando un download è stato scaricato e importato (o no)
+	func downloadImported(_ download: Download, error: Error?) {
+		guard let index = _jobs.firstIndex(where: { $0.download === download }) else { return }
+		objectWillChange.send()
+		let job = _jobs.remove(at: index)
+		
+		guard error == nil, let app = _imported(download.importedUUID) else {
+			_alert("Importazione non riuscita", error?.localizedDescription ?? "Il file scaricato non è un'app valida.")
+			return
+		}
+		
+		if job.choices.customize {
+			_customizeStarted = Date()
+			_customized = app
+			customizing = AnyApp(base: app)
+		} else {
+			_sign(app, key: job.key, choices: job.choices, replacing: job.replacing)
+		}
+	}
+	
+	/// download annullato o fallito
+	func downloadEnded(_ download: Download, error: Error? = nil) {
+		guard let index = _jobs.firstIndex(where: { $0.download === download }) else { return }
+		objectWillChange.send()
+		_jobs.remove(at: index)
+		if let error {
+			_alert("Download non riuscito", error.localizedDescription)
+		}
+	}
+	
+	// MARK: Shared files
+	
+	/// riceve un IPA condiviso da un'altra app
+	func receive(_ url: URL) {
+		let scoped = url.startAccessingSecurityScopedResource()
+		defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+		
+		let fileManager = FileManager.default
+		let folder = fileManager.temporaryDirectory
+			.appendingPathComponent("SigilloShared_\(UUID().uuidString)", isDirectory: true)
+		let file = folder.appendingPathComponent(
+			url.deletingPathExtension().lastPathComponent + "." + url.pathExtension.lowercased()
+		)
+		
+		do {
+			try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+			try fileManager.copyItem(at: url, to: file)
+		} catch {
+			_alert("Importazione non riuscita", error.localizedDescription)
+			return
+		}
+		
+		// la copia che iOS lascia in Inbox non serve più
+		if url.deletingLastPathComponent().lastPathComponent == "Inbox" {
+			try? fileManager.removeItem(at: url)
+		}
+		
+		importing = true
+		let download = Download(id: "Sigillo_shared", url: file)
+		FR.handlePackageFile(file, download: download) { error in
+			Task { @MainActor in
+				try? fileManager.removeItem(at: folder)
+				self.importing = false
+				guard error == nil, let app = self._imported(download.importedUUID) else {
+					self._alert("Importazione non riuscita", error?.localizedDescription ?? "Il file non è un'app valida.")
+					return
+				}
+				self.received = AnyApp(base: app)
+			}
+		}
+	}
+	
+	func signReceived(_ app: AppInfoPresentable) {
+		received = nil
+		guard _hasCertificate(.init()) else { return }
+		_sign(app, key: "shared_\(app.uuid ?? "")", choices: .init(), replacing: nil)
+	}
+	
 	// MARK: Internals
+	
+	private var _deleteAfterInstall: Bool {
+		UserDefaults.standard.bool(forKey: SigilloSettingsKey.deleteAfterInstall)
+	}
+	
+	private func _imported(_ uuid: String?) -> Imported? {
+		guard let uuid else { return nil }
+		let request: NSFetchRequest<Imported> = Imported.fetchRequest()
+		request.predicate = NSPredicate(format: "uuid == %@", uuid)
+		request.fetchLimit = 1
+		return (try? Storage.shared.context.fetch(request))?.first
+	}
+	
+	private func _alert(_ title: String, _ message: String) {
+		UIAlertController.showAlertWithOk(title: title, message: message)
+	}
 	
 	private func _download(
 		url: URL,
@@ -123,38 +251,8 @@ final class SigilloFlow: ObservableObject {
 	) {
 		guard !isBusy(key) else { return }
 		objectWillChange.send()
-		_jobs.append(Job(key: key, url: url, started: Date(), choices: choices, replacing: replacing))
-		_ = DownloadManager.shared.startDownload(from: url, id: key, sourceProvenance: provenance)
-	}
-	
-	private func _downloadsChanged() {
-		let finished = _jobs.filter { job in
-			// si guarda la lista attuale: l'avviso può arrivare in ritardo
-			!DownloadManager.shared.downloads.contains { $0.url == job.url }
-		}
-		guard !finished.isEmpty else { return }
-		
-		objectWillChange.send()
-		_jobs.removeAll { job in finished.contains { $0.key == job.key } }
-		
-		let request: NSFetchRequest<Imported> = Imported.fetchRequest()
-		request.sortDescriptors = [NSSortDescriptor(keyPath: \Imported.date, ascending: false)]
-		let imported = (try? Storage.shared.context.fetch(request)) ?? []
-		
-		for job in finished {
-			// se il download è stato annullato o è fallito non c'è nulla da firmare
-			guard let app = imported.first(where: {
-				($0.date ?? .distantPast) >= job.started &&
-				Storage.shared.sourceMetadata(for: $0.uuid ?? "")?.sourceAppDownloadURL == job.url
-			}) else { continue }
-			
-			if job.choices.customize {
-				_customizeStarted = Date()
-				customizing = AnyApp(base: app)
-			} else {
-				_sign(app, key: job.key, choices: job.choices, replacing: job.replacing)
-			}
-		}
+		let download = DownloadManager.shared.startDownload(from: url, id: key, sourceProvenance: provenance)
+		_jobs.append(Job(key: key, download: download, choices: choices, replacing: replacing))
 	}
 	
 	private func _certificate(_ choices: SigilloSignChoices) -> CertificatePair? {
@@ -224,7 +322,7 @@ final class SigilloFlow: ObservableObject {
 					(new.date ?? .distantPast) >= started
 				else { return }
 				
-				if options.post_deleteAppAfterSigned, !app.isSigned {
+				if options.post_deleteAppAfterSigned || self._deleteAfterInstall, !app.isSigned {
 					Storage.shared.deleteApp(for: app)
 				}
 				if let replacing {
@@ -248,12 +346,64 @@ struct SigilloFlowPresenter: ViewModifier {
 					.presentationDetents([.height(200)])
 					.presentationDragIndicator(.visible)
 			}
+			.overlay {
+				if flow.importing || flow.isSigningShared {
+					VStack(spacing: 12) {
+						ProgressView()
+						Text(flow.importing ? "Importazione in corso…" : "Firma in corso…")
+							.font(.headline)
+					}
+					.padding(24)
+					.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+				}
+			}
+			.background(
+				Color.clear.sheet(item: $flow.received) { app in
+					SigilloReceivedView(app: app.base)
+						.presentationDetents([.height(280)])
+						.presentationDragIndicator(.visible)
+				}
+			)
 			.background(
 				Color.clear.fullScreenCover(item: $flow.customizing, onDismiss: { flow.customizeFinished() }) { app in
 					SigningView(app: app.base)
 						.environment(\.managedObjectContext, Storage.shared.context)
 				}
 			)
+	}
+}
+
+// MARK: - Received file
+struct SigilloReceivedView: View {
+	let app: AppInfoPresentable
+	
+	var body: some View {
+		VStack(spacing: 16) {
+			HStack(spacing: 14) {
+				FRAppIconView(app: app, size: 64)
+				VStack(alignment: .leading, spacing: 2) {
+					Text(app.name ?? "App").font(.title3.bold()).lineLimit(1)
+					if let version = app.version {
+						Text("Versione \(version)")
+							.font(.footnote)
+							.foregroundStyle(.secondary)
+					}
+				}
+				Spacer()
+			}
+			Button {
+				SigilloFlow.shared.signReceived(app)
+			} label: {
+				Text("Firma e installa")
+					.font(.headline)
+					.frame(maxWidth: .infinity, minHeight: 36)
+			}
+			.buttonStyle(.borderedProminent)
+			Button("Solo in Libreria") {
+				SigilloFlow.shared.received = nil
+			}
+		}
+		.padding(24)
 	}
 }
 

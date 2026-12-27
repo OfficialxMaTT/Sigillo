@@ -106,6 +106,8 @@ final class AppFileHandler: NSObject, @unchecked Sendable {
 	}
 	
 	func addToDatabase() async throws {
+		_download?.importedUUID = _uuid
+		
 		let app = try await _directory()
 		
 		guard let appUrl = _fileManager.getPath(in: app, for: "app") else {

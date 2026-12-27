@@ -103,6 +103,17 @@ struct InstallPreviewView: View {
 			progressTask?.cancel()
 			progressTask = nil
 			
+			// a installazione finita libera lo spazio, se richiesto
+			if viewModel.isCompleted, !isSharing {
+				if let package = installer.packageUrl {
+					try? FileManager.default.removeItem(at: package.deletingLastPathComponent())
+				}
+				if UserDefaults.standard.bool(forKey: SigilloSettingsKey.deleteAfterInstall),
+				   app.identifier != Bundle.main.bundleIdentifier {
+					Storage.shared.stripApp(app)
+				}
+			}
+			
 			#if !targetEnvironment(macCatalyst)
 			BackgroundAudioManager.shared.stop()
 			#endif

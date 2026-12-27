@@ -13,6 +13,7 @@ struct SigilloSettingsView: View {
 	@AppStorage(SigilloSettingsKey.notifyUpdates) private var _notifyUpdates = true
 	@AppStorage(SigilloSettingsKey.notifyExpiry) private var _notifyExpiry = true
 	@AppStorage("Feather.serverMethod") private var _serverMethod: Int = 0
+	@AppStorage(SigilloSettingsKey.deleteAfterInstall) private var _deleteAfterInstall = false
 	@State private var _isAdvanced = false
 	
 	private let _colors: [(name: String, hex: String)] = [
@@ -75,6 +76,15 @@ struct SigilloSettingsView: View {
 					Text("Installazione")
 				} footer: {
 					Text("Se l'installazione resta bloccata, scegli Semi Locale.")
+				}
+				
+				Section {
+					Toggle("Elimina i file dopo l'installazione", isOn: $_deleteAfterInstall)
+						.tint(.green)
+				} header: {
+					Text("Spazio")
+				} footer: {
+					Text("Le app restano installate. Per rinnovarle andranno riscaricate: quelle delle repo lo fanno da sole.")
 				}
 				
 				Section {

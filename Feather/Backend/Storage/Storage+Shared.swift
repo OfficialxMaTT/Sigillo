@@ -34,6 +34,34 @@ extension Storage {
 		}
 	}
 	
+	// MARK: File eliminati dopo l'installazione
+	
+	private static let _strippedMarker = "sigillo.stripped"
+	
+	func isStripped(_ app: AppInfoPresentable) -> Bool {
+		guard let url = getUuidDirectory(for: app) else { return false }
+		return FileManager.default.fileExists(atPath: url.appendingPathComponent(Self._strippedMarker).path)
+	}
+	
+	/// libera spazio ma tiene nome, icona e scadenza per Libreria e aggiornamenti
+	func stripApp(_ app: AppInfoPresentable) {
+		guard
+			app.isSigned,
+			let folder = getUuidDirectory(for: app),
+			let bundle = getAppDirectory(for: app),
+			let files = try? FileManager.default.contentsOfDirectory(at: bundle, includingPropertiesForKeys: nil)
+		else { return }
+		
+		for file in files {
+			let name = file.lastPathComponent
+			if name == "Info.plist" || name == "embedded.mobileprovision" || file.pathExtension.lowercased() == "png" {
+				continue
+			}
+			try? FileManager.default.removeItem(at: file)
+		}
+		FileManager.default.createFile(atPath: folder.appendingPathComponent(Self._strippedMarker).path, contents: nil)
+	}
+	
 	func getCertificate(from app: AppInfoPresentable) -> CertificatePair? {
 		if let signed = app as? Signed {
 			return signed.certificate

@@ -30,6 +30,8 @@ class Download: Identifiable, @unchecked Sendable {
 	let fileName: String
 	let onlyArchiving: Bool
 	var sourceProvenance: SourceAppProvenance?
+	/// identificativo in Libreria, noto a importazione finita
+	var importedUUID: String?
 	
 	init(
 		id: String,
@@ -142,6 +144,7 @@ class DownloadManager: NSObject, ObservableObject {
 	
 	func cancelDownload(_ download: Download) {
 		download.task?.cancel()
+		Task { @MainActor in SigilloFlow.shared.downloadEnded(download) }
 		
 		if let index = downloads.firstIndex(where: { $0.id == download.id }) {
 			downloads.remove(at: index)
@@ -183,6 +186,12 @@ extension DownloadManager: URLSessionDownloadDelegate {
 			}
 			
 			DispatchQueue.main.async {
+				Task { @MainActor in SigilloFlow.shared.downloadImported(dl, error: err) }
+				// il file scaricato è già stato copiato in Libreria
+				if url.deletingLastPathComponent().lastPathComponent == "FeatherDownloads" {
+					try? FileManager.default.removeItem(at: url)
+				}
+				
 				if let index = DownloadManager.shared.getDownloadIndex(by: dl.id) {
 					DownloadManager.shared.downloads.remove(at: index)
 					
@@ -240,7 +249,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 	
 	func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
 		guard
-			let _ = error,
+			let error,
 			let downloadTask = task as? URLSessionDownloadTask,
 			let download = getDownloadTask(by: downloadTask)
 		else {
@@ -248,6 +257,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 		}
 		
 		DispatchQueue.main.async {
+			Task { @MainActor in SigilloFlow.shared.downloadEnded(download, error: error) }
 			if let index = self.getDownloadIndex(by: download.id) {
 				self.downloads.remove(at: index)
 			}
