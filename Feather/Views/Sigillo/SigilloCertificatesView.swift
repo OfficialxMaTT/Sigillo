@@ -29,8 +29,7 @@ struct SigilloCertificatesView: View {
 		NBNavigationView("Certificati") {
 			SigilloScreen(title: "Certificati") {
 				if let cert = _current {
-					_bigCard(cert)
-					_details(cert)
+					_attestato(cert)
 				} else {
 					Text("Aggiungi il tuo certificato (.p12 e .mobileprovision) per firmare le app.")
 						.foregroundStyle(.secondary)
@@ -44,7 +43,7 @@ struct SigilloCertificatesView: View {
 				Button {
 					_isAdding = true
 				} label: {
-					Text("Aggiungi certificato")
+					Text(_current.map { _state($0) != "Valido" } == true ? "Sostituisci certificato" : "Aggiungi certificato")
 						.font(.headline)
 						.frame(maxWidth: .infinity, minHeight: 52)
 						.background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
@@ -84,49 +83,8 @@ struct SigilloCertificatesView: View {
 		return DateFormatter.localizedString(from: date, dateStyle: .long, timeStyle: .none)
 	}
 	
-	private func _bigCard(_ cert: CertificatePair) -> some View {
-		VStack(alignment: .leading, spacing: 22) {
-			HStack {
-				Text("IN USO")
-				Spacer()
-				Text(_state(cert))
-					.padding(.horizontal, 12)
-					.padding(.vertical, 5)
-					.background(Color.white.opacity(0.18), in: Capsule())
-			}
-			.font(.footnote.bold())
-			VStack(alignment: .leading, spacing: 4) {
-				Text(_name(cert)).font(.title2.bold())
-				Text("Scade il \(_date(cert))").font(.subheadline)
-			}
-			HStack(spacing: 8) {
-				ForEach([".p12", ".mobileprovision"], id: \.self) { item in
-					Text(item)
-						.font(.footnote.weight(.semibold))
-						.padding(.horizontal, 10)
-						.padding(.vertical, 6)
-						.background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
-				}
-			}
-		}
-		.foregroundStyle(.white)
-		.padding(22)
-		.frame(maxWidth: .infinity, alignment: .leading)
-		.background(
-			LinearGradient(
-				colors: [Color.accentColor, Color.accentColor.opacity(0.65)],
-				startPoint: .topLeading,
-				endPoint: .bottomTrailing
-			),
-			in: RoundedRectangle(cornerRadius: 26, style: .continuous)
-		)
-		.background(Color.black, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-		.onTapGesture { _info = cert }
-		.contextMenu { _actions(cert) }
-	}
-	
-	@ViewBuilder
-	private func _details(_ cert: CertificatePair) -> some View {
+	private func _attestato(_ cert: CertificatePair) -> some View {
+		var rows: [(String, String)] = []
 		if let data = Storage.shared.getProvisionFileDecoded(for: cert) {
 			let devices: String = {
 				if data.ProvisionsAllDevices == true { return "Tutti" }
@@ -140,14 +98,25 @@ struct SigilloCertificatesView: View {
 				return "Distribuzione"
 			}()
 			let appID = data.Entitlements?["application-identifier"]?.value as? String
-			VStack(spacing: 0) {
-				SigilloInfoLine(title: "Dispositivi nel profilo", value: devices)
-				SigilloInfoLine(title: "Tipo di profilo", value: type)
-				SigilloInfoLine(title: "Vale per", value: appID?.hasSuffix("*") == true ? "Tutte le app" : "Un solo identificativo")
-				SigilloInfoLine(title: "Team", value: data.TeamName, divider: false)
-			}
-			.sigilloCard()
+			rows = [
+				("Tipo di profilo", type),
+				("Dispositivi nel profilo", devices),
+				("Vale per", appID?.hasSuffix("*") == true ? "Tutte le app" : "Un solo identificativo"),
+				("Team", data.TeamName)
+			]
 		}
+		
+		return SigilloAttestato(name: _name(cert), state: _state(cert), expiry: _expiry(cert), rows: rows)
+			.onTapGesture { _info = cert }
+			.contextMenu { _actions(cert) }
+	}
+	
+	private func _expiry(_ cert: CertificatePair) -> String {
+		guard let date = cert.expiration else { return "Scadenza non disponibile" }
+		if date < Date() { return "Scaduto il \(_date(cert))" }
+		let days = Int(date.timeIntervalSinceNow / 86400)
+		let left = days == 0 ? "oggi" : (days == 1 ? "tra 1 giorno" : "tra \(days) giorni")
+		return "Scade il \(_date(cert)) · \(left)"
 	}
 	
 	private func _list() -> some View {
