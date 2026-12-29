@@ -49,6 +49,7 @@ struct SourceAppsDetailView: View {
 			VStack(alignment: .leading, spacing: 20) {
 				_top()
 				_stats()
+				SigilloStoreCard(identifier: app.id, name: app.currentName)
 				
 				if !_screenshotList.isEmpty {
 					_screenshots(screenshotURLs: _screenshotList)

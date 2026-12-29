@@ -15,6 +15,7 @@ struct SigilloLibraryView: View {
 	@ObservedObject private var flow = SigilloFlow.shared
 	@ObservedObject private var downloads = DownloadManager.shared
 	
+	@State private var _storeSearch: SigilloStoreQuery?
 	@State private var _info: AnyApp?
 	@State private var _signing: AnyApp?
 	@State private var _install: AnyApp?
@@ -86,6 +87,9 @@ struct SigilloLibraryView: View {
 			.refreshable {
 				await SigilloNotifications.checkUpdates()
 			}
+		}
+		.sheet(item: $_storeSearch) { query in
+			SigilloStoreSearch(name: query.name)
 		}
 		.sheet(item: $_info) { app in
 			LibraryInfoView(app: app.base)
@@ -318,6 +322,7 @@ struct SigilloLibraryView: View {
 				Button("Esporta IPA", systemImage: "square.and.arrow.up") { _install = AnyApp(base: app, archive: true) }
 				}
 			}
+			Button("Vedi sull'App Store", systemImage: "bag") { _openStore(app) }
 			Button("Informazioni", systemImage: "info.circle") { _info = AnyApp(base: app) }
 			Button("Elimina", systemImage: "trash", role: .destructive) {
 				_toDelete = AnyApp(base: app)
@@ -330,6 +335,19 @@ struct SigilloLibraryView: View {
 	}
 	
 	// MARK: Helpers
+	
+	private func _openStore(_ app: AppInfoPresentable) {
+		// l'identificativo della repo è quello originale: la firma può cambiarlo
+		let identifier = Storage.shared.sourceMetadata(for: app)?.sourceAppIdentifier ?? app.identifier
+		let name = app.name ?? ""
+		Task {
+			if let url = await SigilloStore.original(identifier) {
+				await UIApplication.shared.open(url)
+			} else {
+				_storeSearch = SigilloStoreQuery(name: SigilloStore.cleanName(name))
+			}
+		}
+	}
 	
 	/// elimina anche le vecchie copie firmate della stessa app
 	private func _delete(_ app: AppInfoPresentable) {
