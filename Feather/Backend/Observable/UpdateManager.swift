@@ -20,6 +20,48 @@ struct AppUpdate: Identifiable, Equatable {
 	let downloadURL: URL
 	let sourceURL: URL
 	let sourceProvenance: SourceAppProvenance
+	let repository: ASRepository
+	let repositoryName: String
+	/// nome della variante installata, nil se non riconosciuta
+	let installedName: String?
+	/// tutte le varianti offerte dalla repo di origine
+	let proposals: [AppUpdateProposal]
+	/// vero se si può aggiornare senza far scegliere
+	let isSafe: Bool
+	
+	static func == (lhs: AppUpdate, rhs: AppUpdate) -> Bool {
+		lhs.id == rhs.id && lhs.proposals.map(\.id) == rhs.proposals.map(\.id)
+	}
+	
+	/// la stessa proposta, pronta da scaricare
+	func choosing(_ proposal: AppUpdateProposal) -> AppUpdate {
+		AppUpdate(
+			id: id,
+			localUUID: localUUID,
+			localVersion: localVersion,
+			remoteVersion: proposal.version,
+			appName: proposal.name,
+			bundleIdentifier: bundleIdentifier,
+			downloadURL: proposal.downloadURL,
+			sourceURL: sourceURL,
+			sourceProvenance: proposal.provenance,
+			repository: repository,
+			repositoryName: repositoryName,
+			installedName: installedName,
+			proposals: proposals,
+			isSafe: isSafe
+		)
+	}
+}
+
+struct AppUpdateProposal: Identifiable {
+	let id: String
+	let app: ASRepository.App
+	let name: String
+	let subtitle: String?
+	let version: String
+	let downloadURL: URL
+	let provenance: SourceAppProvenance
 }
 
 @MainActor
@@ -114,6 +156,8 @@ final class UpdateManager: ObservableObject {
 			let sourceAppIdentifier: String
 			let sourceAppVersion: String?
 			let storedSourceURL: URL
+			let storedName: String?
+			let storedDownloadURL: URL?
 			if let directMetadata = metadataByUUID[localUUID] {
 				guard
 					let metadataSourceAppIdentifier = directMetadata.sourceAppIdentifier,
@@ -125,6 +169,8 @@ final class UpdateManager: ObservableObject {
 				sourceAppIdentifier = metadataSourceAppIdentifier
 				sourceAppVersion = directMetadata.sourceAppVersion
 				storedSourceURL = metadataSourceURL
+				storedName = directMetadata.sourceAppName
+				storedDownloadURL = directMetadata.sourceAppDownloadURL
 			} else if let fallback = _fallbackMetadataCandidate(
 				for: localApp,
 				localUUID: localUUID,
@@ -140,6 +186,8 @@ final class UpdateManager: ObservableObject {
 				sourceAppIdentifier = metadataSourceAppIdentifier
 				sourceAppVersion = fallback.metadata.sourceAppVersion
 				storedSourceURL = metadataSourceURL
+				storedName = fallback.metadata.sourceAppName
+				storedDownloadURL = fallback.metadata.sourceAppDownloadURL
 				Storage.shared.copySourceMetadata(
 					from: fallback.appUUID,
 					to: localUUID,
@@ -152,6 +200,8 @@ final class UpdateManager: ObservableObject {
 				sourceAppIdentifier = localIdentifier
 				sourceAppVersion = localApp.version
 				storedSourceURL = localSourceURL
+				storedName = localApp.name
+				storedDownloadURL = nil
 			} else {
 				continue
 			}
@@ -165,46 +215,113 @@ final class UpdateManager: ObservableObject {
 					continue
 				}
 				
-				guard let remoteApp = repository.apps.first(where: { $0.id == sourceAppIdentifier }) else {
-					continue
-				}
-				
-				guard let remoteVersion = remoteApp.currentVersion, !remoteVersion.isEmpty else {
-					continue
-				}
-				
-				guard remoteVersion != sourceAppVersion else {
-					continue
-				}
-				
-				guard let downloadURL = remoteApp.currentDownloadUrl else {
-					continue
-				}
-				
-				guard let provenance = SourceAppProvenance(
+				guard let update = _update(
+					localUUID: localUUID,
+					appIdentifier: sourceAppIdentifier,
+					installedVersion: sourceAppVersion ?? localApp.version,
+					installedName: storedName,
+					installedDownloadURL: storedDownloadURL,
 					sourceURL: sourceURL,
-					repository: repository,
-					app: remoteApp
+					repository: repository
 				) else {
 					continue
 				}
 				
-				foundUpdates[localUUID] = AppUpdate(
-					id: localUUID,
-					localUUID: localUUID,
-					localVersion: sourceAppVersion ?? localApp.version,
-					remoteVersion: remoteVersion,
-					appName: remoteApp.currentName,
-					bundleIdentifier: sourceAppIdentifier,
-					downloadURL: downloadURL,
-					sourceURL: sourceURL,
-					sourceProvenance: provenance
-				)
+				foundUpdates[localUUID] = update
 				break
 			}
 		}
 		
 		return foundUpdates
+	}
+	
+	/// cerca le novità solo tra le voci della repo di origine
+	private func _update(
+		localUUID: String,
+		appIdentifier: String,
+		installedVersion: String?,
+		installedName: String?,
+		installedDownloadURL: URL?,
+		sourceURL: URL,
+		repository: ASRepository
+	) -> AppUpdate? {
+		// la stessa app può comparire più volte, in varianti diverse
+		let entries = repository.apps.filter { $0.id == appIdentifier }
+		let sameName = entries.filter { $0.currentName == installedName }
+		// se nella repo c'è una sola voce, è quella anche se ha cambiato nome
+		let mine = entries.count == 1 ? entries : sameName
+		
+		func isNewer(_ app: ASRepository.App) -> Bool {
+			guard let version = app.currentVersion, !version.isEmpty, app.currentDownloadUrl != nil else {
+				return false
+			}
+			guard let installedVersion else { return true }
+			return version.compare(installedVersion, options: .numeric) == .orderedDescending
+		}
+		
+		// variante non riconosciuta: si segnala qualsiasi versione più nuova
+		let newer = (mine.isEmpty ? entries : mine).filter(isNewer)
+		guard !newer.isEmpty else { return nil }
+		
+		func proposal(_ app: ASRepository.App) -> AppUpdateProposal? {
+			guard
+				let version = app.currentVersion, !version.isEmpty,
+				let downloadURL = app.currentDownloadUrl,
+				// è quella già installata
+				!(version == installedVersion && (downloadURL == installedDownloadURL || mine.contains { $0.uuid == app.uuid })),
+				let provenance = SourceAppProvenance(sourceURL: sourceURL, repository: repository, app: app)
+			else {
+				return nil
+			}
+			return AppUpdateProposal(
+				id: "\(app.currentName)|\(app.subtitle ?? "")|\(version)|\(downloadURL.absoluteString)",
+				app: app,
+				name: app.currentName,
+				subtitle: app.subtitle,
+				version: version,
+				downloadURL: downloadURL,
+				provenance: provenance
+			)
+		}
+		
+		func order(_ lhs: AppUpdateProposal, _ rhs: AppUpdateProposal) -> Bool {
+			lhs.version.compare(rhs.version, options: .numeric) == .orderedDescending
+		}
+		
+		// prima la propria variante, poi le altre
+		let mineProposals = newer.compactMap(proposal).sorted(by: order)
+		let others = entries
+			// non ripropone le uscite vecchie della stessa variante
+			.filter { entry in
+				!newer.contains { $0.uuid == entry.uuid }
+				&& !(mine.contains { $0.uuid == entry.uuid } && newer.contains { $0.subtitle == entry.subtitle })
+			}
+			.compactMap(proposal)
+			.sorted(by: order)
+		var seen = Set<String>()
+		let proposals = (mineProposals + others).filter { seen.insert($0.id).inserted }
+		guard let best = proposals.first else { return nil }
+		
+		let isSafe = !mine.isEmpty
+			&& Set(mine.map { $0.subtitle ?? "" }).count == 1
+			&& mineProposals.filter { $0.version == best.version }.count == 1
+		
+		return AppUpdate(
+			id: localUUID,
+			localUUID: localUUID,
+			localVersion: installedVersion,
+			remoteVersion: best.version,
+			appName: best.name,
+			bundleIdentifier: appIdentifier,
+			downloadURL: best.downloadURL,
+			sourceURL: sourceURL,
+			sourceProvenance: best.provenance,
+			repository: repository,
+			repositoryName: repository.name ?? sourceURL.host ?? sourceURL.absoluteString,
+			installedName: mine.isEmpty ? nil : installedName,
+			proposals: proposals,
+			isSafe: isSafe
+		)
 	}
 	
 	private func _matchesStoredRepository(

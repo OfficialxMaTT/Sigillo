@@ -143,13 +143,16 @@ struct SigilloLibraryView: View {
 	
 	// MARK: Cards
 	private func _updatesCard(_ pending: [(Signed, AppUpdate)]) -> some View {
-		VStack(alignment: .leading, spacing: 12) {
+		// quelle in cui c'è da scegliere restano fuori da "Aggiorna tutto"
+		let safe = pending.filter { $0.1.isSafe }
+		
+		return VStack(alignment: .leading, spacing: 12) {
 			HStack {
 				Text("Aggiornamenti").font(.title3.bold())
 				Spacer()
-				if pending.count > 1 {
+				if safe.count > 1 {
 					Button {
-						for (app, update) in pending {
+						for (app, update) in safe {
 							flow.update(update, replacing: app)
 						}
 					} label: {
@@ -159,37 +162,86 @@ struct SigilloLibraryView: View {
 				}
 			}
 			ForEach(pending, id: \.1.id) { app, update in
-				VStack(alignment: .leading, spacing: 8) {
-					HStack(spacing: 12) {
-						FRAppIconView(app: app, size: 54)
-						VStack(alignment: .leading, spacing: 2) {
-							Text(app.name ?? update.appName).font(.headline).lineLimit(1)
-							Text("\(update.localVersion ?? "?") → \(update.remoteVersion)")
-								.font(.footnote)
-								.foregroundStyle(.secondary)
-						}
-						Spacer()
-						if flow.isBusy("FeatherManualDownload_Update_\(update.localUUID)") || flow.isBusy(app.uuid ?? "") {
-							ProgressView()
-						} else {
-							Button {
-								flow.update(update, replacing: app)
-							} label: {
-								SigilloPill(title: "AGGIORNA")
-							}
-							.buttonStyle(.borderless)
-						}
-					}
-					if let notes = _notes(for: update) {
-						Text(notes)
-							.font(.footnote)
-							.foregroundStyle(.secondary)
-							.lineLimit(4)
-					}
+				_updateRow(app, update)
+				if update.id != pending.last?.1.id {
+					Divider()
 				}
 			}
 		}
 		.sigilloCard()
+	}
+	
+	private func _updateRow(_ app: Signed, _ update: AppUpdate) -> some View {
+		let busy = flow.isBusy("FeatherManualDownload_Update_\(update.localUUID)") || flow.isBusy(app.uuid ?? "")
+		
+		return VStack(alignment: .leading, spacing: 10) {
+			HStack(spacing: 12) {
+				FRAppIconView(app: app, size: 54)
+				VStack(alignment: .leading, spacing: 2) {
+					Text("La tua: \(update.installedName ?? "variante non nota")")
+						.font(.headline)
+						.lineLimit(2)
+					Text("Versione \(update.localVersion ?? "?")")
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+					Text("Dalla repo: \(update.repositoryName)")
+						.font(.footnote.weight(.semibold))
+						.foregroundStyle(Color.accentColor)
+				}
+				Spacer()
+				if busy {
+					ProgressView()
+				}
+			}
+			Text(update.proposals.count == 1 ? "Proposta" : "Proposte: scegli quale installare")
+				.font(.footnote.bold())
+				.foregroundStyle(.secondary)
+			ForEach(update.proposals) { proposal in
+				_proposalRow(app, update, proposal, busy: busy)
+			}
+		}
+	}
+	
+	private func _proposalRow(_ app: Signed, _ update: AppUpdate, _ proposal: AppUpdateProposal, busy: Bool) -> some View {
+		let size: Int64? = proposal.app.size ?? proposal.app.currentAppVersion?.size.map { Int64($0) }
+		let details = [proposal.version, size?.formattedByteCount].compactMap { $0 }.joined(separator: " · ")
+		let notes = proposal.app.currentAppVersion?.localizedDescription ?? proposal.app.versionDescription
+		
+		return VStack(alignment: .leading, spacing: 6) {
+			HStack(alignment: .top, spacing: 8) {
+				VStack(alignment: .leading, spacing: 2) {
+					Text(proposal.name).font(.subheadline.bold())
+					if let subtitle = proposal.subtitle, !subtitle.isEmpty {
+						Text(subtitle)
+							.font(.footnote)
+							.lineLimit(2)
+					}
+					Text("Versione \(details)")
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+				}
+				Spacer()
+				Button {
+					flow.update(update.choosing(proposal), replacing: app)
+				} label: {
+					SigilloPill(title: "AGGIORNA")
+				}
+				.buttonStyle(.borderless)
+				.disabled(busy)
+			}
+			if let notes, !notes.isEmpty {
+				Text(notes)
+					.font(.footnote)
+					.foregroundStyle(.secondary)
+					.lineLimit(2)
+			}
+			NavigationLink("Vedi dettagli") {
+				SourceAppsDetailView(sourceURL: update.sourceURL, source: update.repository, app: proposal.app)
+			}
+			.font(.footnote.weight(.semibold))
+		}
+		.padding(12)
+		.background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 	}
 	
 	private func _installedCard(_ apps: [Signed]) -> some View {
@@ -203,6 +255,12 @@ struct SigilloLibraryView: View {
 						Text(_expiry(app))
 							.font(.footnote)
 							.foregroundStyle(.secondary)
+						if let repository = Storage.shared.sourceMetadata(for: app)?.sourceRepositoryName {
+							Text("Dalla repo: \(repository)")
+								.font(.footnote)
+								.foregroundStyle(.secondary)
+								.lineLimit(1)
+						}
 					}
 					Spacer()
 					if flow.isBusy(app.uuid ?? "") {
@@ -290,14 +348,5 @@ struct SigilloLibraryView: View {
 		if date < Date() { return "Scaduta" }
 		if days == 0 { return "Scade oggi" }
 		return days == 1 ? "Scade tra 1 giorno" : "Scade tra \(days) giorni"
-	}
-	
-	private func _notes(for update: AppUpdate) -> String? {
-		for (source, repository) in viewModel.sources where source.sourceURL == update.sourceURL {
-			if let app = repository.apps.first(where: { $0.id == update.bundleIdentifier }) {
-				return app.currentAppVersion?.localizedDescription ?? app.versionDescription
-			}
-		}
-		return nil
 	}
 }

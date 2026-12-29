@@ -138,7 +138,7 @@ extension LibraryCellView {
 	private func _appIcon(for app: AppInfoPresentable) -> some View {
 		FRAppIconView(app: app, size: 57)
 			.overlay(alignment: .topTrailing) {
-				if updateManager.update(for: app) != nil {
+				if updateManager.update(for: app).flatMap({ $0.isSafe ? $0 : nil }) != nil {
 					Image(systemName: "arrow.down.circle.fill")
 						.font(.system(size: 18, weight: .semibold))
 						.symbolRenderingMode(.palette)
@@ -170,7 +170,7 @@ extension LibraryCellView {
 	
 	@ViewBuilder
 	private func _contextActionsExtra(for app: AppInfoPresentable) -> some View {
-		if let update = updateManager.update(for: app) {
+		if let update = updateManager.update(for: app).flatMap({ $0.isSafe ? $0 : nil }) {
 			Button(.localized("Update"), systemImage: "arrow.down.circle") {
 				if app.isSigned {
 					_signedUpdateConfirmation = update
@@ -209,7 +209,7 @@ extension LibraryCellView {
 	@ViewBuilder
 	private func _buttonActions(for app: AppInfoPresentable) -> some View {
 		Group {
-			if let update = updateManager.update(for: app) {
+			if let update = updateManager.update(for: app).flatMap({ $0.isSafe ? $0 : nil }) {
 				if app.isSigned {
 					Button {
 						_signedUpdateConfirmation = update

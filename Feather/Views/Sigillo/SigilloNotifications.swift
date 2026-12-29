@@ -58,16 +58,16 @@ enum SigilloNotifications {
 		guard isOn(SigilloSettingsKey.notifyUpdates) else { return }
 		var notified = Set(UserDefaults.standard.stringArray(forKey: SigilloSettingsKey.notified) ?? [])
 		let fresh = apps.compactMap { UpdateManager.shared.update(for: $0) }
-			.filter { !notified.contains("\($0.bundleIdentifier)|\($0.remoteVersion)") }
+			.filter { !notified.contains("\($0.repositoryName)|\($0.bundleIdentifier)|\($0.remoteVersion)") }
 		guard !fresh.isEmpty, await _allowed() else { return }
 		
 		for update in fresh {
 			let content = UNMutableNotificationContent()
 			content.title = "Aggiornamento disponibile"
-			content.body = "\(update.appName) \(update.remoteVersion)"
+			content.body = "\(update.appName) \(update.remoteVersion) · dalla repo \(update.repositoryName)"
 			content.sound = .default
 			try? await _center.add(UNNotificationRequest(identifier: "update.\(update.bundleIdentifier)", content: content, trigger: nil))
-			notified.insert("\(update.bundleIdentifier)|\(update.remoteVersion)")
+			notified.insert("\(update.repositoryName)|\(update.bundleIdentifier)|\(update.remoteVersion)")
 		}
 		UserDefaults.standard.set(Array(notified), forKey: SigilloSettingsKey.notified)
 	}

@@ -70,8 +70,16 @@ final class SigilloFlow: ObservableObject {
 			key: app.currentUniqueId,
 			provenance: SourceAppProvenance(sourceURL: sourceURL, repository: repository, app: app),
 			choices: choices,
-			replacing: nil
+			replacing: choices.customize || choices.separateCopy ? nil : _outdated(url, sourceURL: sourceURL)
 		)
+	}
+	
+	/// l'app installata di cui questo download è un aggiornamento proposto
+	private func _outdated(_ url: URL, sourceURL: URL?) -> Signed? {
+		SigilloLibrary.allSigned().first { app in
+			guard let update = UpdateManager.shared.update(for: app), update.sourceURL == sourceURL else { return false }
+			return update.proposals.contains { $0.downloadURL == url }
+		}
 	}
 	
 	/// Scarica la nuova versione e la installa sopra la vecchia
