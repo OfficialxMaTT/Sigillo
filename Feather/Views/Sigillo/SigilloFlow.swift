@@ -65,6 +65,7 @@ final class SigilloFlow: ObservableObject {
 	) {
 		guard let url = app.currentDownloadUrl else { return }
 		guard _hasCertificate(choices) else { return }
+		SigilloVariant.remember(app.subtitle, for: url)
 		_download(
 			url: url,
 			key: app.currentUniqueId,
@@ -85,6 +86,10 @@ final class SigilloFlow: ObservableObject {
 	/// Scarica la nuova versione e la installa sopra la vecchia
 	func update(_ update: AppUpdate, replacing app: Signed) {
 		guard _hasCertificate(.init()) else { return }
+		SigilloVariant.remember(
+			update.proposals.first { $0.downloadURL == update.downloadURL }?.subtitle,
+			for: update.downloadURL
+		)
 		_download(
 			url: update.downloadURL,
 			key: "FeatherManualDownload_Update_\(update.localUUID)",

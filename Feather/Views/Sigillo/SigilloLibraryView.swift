@@ -177,75 +177,58 @@ struct SigilloLibraryView: View {
 	
 	private func _updateRow(_ app: Signed, _ update: AppUpdate) -> some View {
 		let busy = flow.isBusy("FeatherManualDownload_Update_\(update.localUUID)") || flow.isBusy(app.uuid ?? "")
+		// se la variante è chiara si propone solo quella, il resto sta in un'altra pagina
+		let mine = update.isSafe ? update.proposals.first : nil
+		let others = update.proposals.count - (mine == nil ? 0 : 1)
 		
-		return VStack(alignment: .leading, spacing: 10) {
+		return VStack(alignment: .leading, spacing: 8) {
 			HStack(spacing: 12) {
 				FRAppIconView(app: app, size: 54)
 				VStack(alignment: .leading, spacing: 2) {
-					Text("La tua: \(update.installedName ?? "variante non nota")")
+					Text(update.installedName ?? app.name ?? update.appName)
 						.font(.headline)
-						.lineLimit(2)
-					Text("Versione \(update.localVersion ?? "?")")
+						.lineLimit(1)
+					Text(mine.map { "\(update.localVersion ?? "?") → \($0.version)" } ?? "Versione \(update.localVersion ?? "?")")
 						.font(.footnote)
 						.foregroundStyle(.secondary)
+					if let subtitle = mine?.subtitle, !subtitle.isEmpty {
+						Text(subtitle)
+							.font(.footnote)
+							.foregroundStyle(.secondary)
+							.lineLimit(1)
+					}
 					Text("Dalla repo: \(update.repositoryName)")
 						.font(.footnote.weight(.semibold))
 						.foregroundStyle(Color.accentColor)
+						.lineLimit(1)
 				}
 				Spacer()
 				if busy {
 					ProgressView()
-				}
-			}
-			Text(update.proposals.count == 1 ? "Proposta" : "Proposte: scegli quale installare")
-				.font(.footnote.bold())
-				.foregroundStyle(.secondary)
-			ForEach(update.proposals) { proposal in
-				_proposalRow(app, update, proposal, busy: busy)
-			}
-		}
-	}
-	
-	private func _proposalRow(_ app: Signed, _ update: AppUpdate, _ proposal: AppUpdateProposal, busy: Bool) -> some View {
-		let size: Int64? = proposal.app.size ?? proposal.app.currentAppVersion?.size.map { Int64($0) }
-		let details = [proposal.version, size?.formattedByteCount].compactMap { $0 }.joined(separator: " · ")
-		let notes = proposal.app.currentAppVersion?.localizedDescription ?? proposal.app.versionDescription
-		
-		return VStack(alignment: .leading, spacing: 6) {
-			HStack(alignment: .top, spacing: 8) {
-				VStack(alignment: .leading, spacing: 2) {
-					Text(proposal.name).font(.subheadline.bold())
-					if let subtitle = proposal.subtitle, !subtitle.isEmpty {
-						Text(subtitle)
-							.font(.footnote)
-							.lineLimit(2)
+				} else if let mine {
+					Button {
+						flow.update(update.choosing(mine), replacing: app)
+					} label: {
+						SigilloPill(title: "AGGIORNA")
 					}
-					Text("Versione \(details)")
-						.font(.footnote)
-						.foregroundStyle(.secondary)
+					.buttonStyle(.borderless)
 				}
-				Spacer()
-				Button {
-					flow.update(update.choosing(proposal), replacing: app)
+			}
+			if others > 0 {
+				NavigationLink {
+					SigilloVariantsView(update: update)
 				} label: {
-					SigilloPill(title: "AGGIORNA")
+					HStack {
+						Text(mine == nil ? "Scegli la variante" : "Altre varianti (\(others))")
+						Spacer()
+						Image(systemName: "chevron.right")
+					}
+					.font(.subheadline.weight(.semibold))
+					.frame(minHeight: 36)
+					.contentShape(Rectangle())
 				}
-				.buttonStyle(.borderless)
-				.disabled(busy)
 			}
-			if let notes, !notes.isEmpty {
-				Text(notes)
-					.font(.footnote)
-					.foregroundStyle(.secondary)
-					.lineLimit(2)
-			}
-			NavigationLink("Vedi dettagli") {
-				SourceAppsDetailView(sourceURL: update.sourceURL, source: update.repository, app: proposal.app)
-			}
-			.font(.footnote.weight(.semibold))
 		}
-		.padding(12)
-		.background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 	}
 	
 	private func _installedCard(_ apps: [Signed]) -> some View {

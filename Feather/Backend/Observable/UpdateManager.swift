@@ -54,6 +54,32 @@ struct AppUpdate: Identifiable, Equatable {
 	}
 }
 
+/// riconosce una variante anche quando cambiano i numeri di versione
+enum SigilloVariant {
+	private static let _store = "Sigillo.variantSubtitles"
+	
+	static func key(_ text: String?) -> String {
+		(text ?? "")
+			.lowercased()
+			.replacingOccurrences(of: #"\bv?\d+(\.\d+)*(\s*b\d+)?\b"#, with: "", options: .regularExpression)
+			.split(whereSeparator: \.isWhitespace)
+			.joined(separator: " ")
+	}
+	
+	/// ricorda le modifiche incluse nel file scaricato
+	static func remember(_ subtitle: String?, for url: URL) {
+		guard let subtitle else { return }
+		var all = UserDefaults.standard.dictionary(forKey: _store) as? [String: String] ?? [:]
+		all[url.absoluteString] = subtitle
+		UserDefaults.standard.set(all, forKey: _store)
+	}
+	
+	static func subtitle(for url: URL?) -> String? {
+		guard let url else { return nil }
+		return (UserDefaults.standard.dictionary(forKey: _store) as? [String: String])?[url.absoluteString]
+	}
+}
+
 struct AppUpdateProposal: Identifiable {
 	let id: String
 	let app: ASRepository.App
@@ -247,9 +273,11 @@ final class UpdateManager: ObservableObject {
 	) -> AppUpdate? {
 		// la stessa app può comparire più volte, in varianti diverse
 		let entries = repository.apps.filter { $0.id == appIdentifier }
-		let sameName = entries.filter { $0.currentName == installedName }
-		// se nella repo c'è una sola voce, è quella anche se ha cambiato nome
-		let mine = entries.count == 1 ? entries : sameName
+		let mine = _installedVariant(
+			entries,
+			name: installedName,
+			downloadURL: installedDownloadURL
+		)
 		
 		func isNewer(_ app: ASRepository.App) -> Bool {
 			guard let version = app.currentVersion, !version.isEmpty, app.currentDownloadUrl != nil else {
@@ -267,8 +295,8 @@ final class UpdateManager: ObservableObject {
 			guard
 				let version = app.currentVersion, !version.isEmpty,
 				let downloadURL = app.currentDownloadUrl,
-				// è quella già installata
-				!(version == installedVersion && (downloadURL == installedDownloadURL || mine.contains { $0.uuid == app.uuid })),
+				// è il file già installato
+				!(version == installedVersion && downloadURL == installedDownloadURL),
 				let provenance = SourceAppProvenance(sourceURL: sourceURL, repository: repository, app: app)
 			else {
 				return nil
@@ -291,20 +319,18 @@ final class UpdateManager: ObservableObject {
 		// prima la propria variante, poi le altre
 		let mineProposals = newer.compactMap(proposal).sorted(by: order)
 		let others = entries
-			// non ripropone le uscite vecchie della stessa variante
 			.filter { entry in
 				!newer.contains { $0.uuid == entry.uuid }
-				&& !(mine.contains { $0.uuid == entry.uuid } && newer.contains { $0.subtitle == entry.subtitle })
+				&& !mine.contains { $0.uuid == entry.uuid }
 			}
 			.compactMap(proposal)
 			.sorted(by: order)
+		// una sola voce per variante, la più recente
 		var seen = Set<String>()
-		let proposals = (mineProposals + others).filter { seen.insert($0.id).inserted }
+		let proposals = (mineProposals + others).filter {
+			seen.insert(SigilloVariant.key($0.name) + "|" + SigilloVariant.key($0.subtitle)).inserted
+		}
 		guard let best = proposals.first else { return nil }
-		
-		let isSafe = !mine.isEmpty
-			&& Set(mine.map { $0.subtitle ?? "" }).count == 1
-			&& mineProposals.filter { $0.version == best.version }.count == 1
 		
 		return AppUpdate(
 			id: localUUID,
@@ -320,8 +346,27 @@ final class UpdateManager: ObservableObject {
 			repositoryName: repository.name ?? sourceURL.host ?? sourceURL.absoluteString,
 			installedName: mine.isEmpty ? nil : installedName,
 			proposals: proposals,
-			isSafe: isSafe
+			isSafe: !mine.isEmpty
 		)
+	}
+	
+	/// le voci che corrispondono alla variante installata; vuoto se non è chiaro
+	private func _installedVariant(
+		_ entries: [ASRepository.App],
+		name: String?,
+		downloadURL: URL?
+	) -> [ASRepository.App] {
+		// se nella repo c'è una sola voce, è quella anche se ha cambiato nome
+		if entries.count == 1 { return entries }
+		
+		let sameName = entries.filter { SigilloVariant.key($0.currentName) == SigilloVariant.key(name) }
+		if Set(sameName.map { SigilloVariant.key($0.subtitle) }).count <= 1 { return sameName }
+		
+		// stesso nome con modifiche diverse: servono quelle scelte a suo tempo
+		let subtitle = SigilloVariant.subtitle(for: downloadURL)
+			?? entries.first { $0.currentDownloadUrl == downloadURL }?.subtitle
+		guard let subtitle else { return [] }
+		return sameName.filter { SigilloVariant.key($0.subtitle) == SigilloVariant.key(subtitle) }
 	}
 	
 	private func _matchesStoredRepository(
